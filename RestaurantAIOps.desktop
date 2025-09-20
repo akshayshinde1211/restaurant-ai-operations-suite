@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Restaurant AI Ops
+Comment=Launch the Restaurant AI Operations Dashboard
+Exec=/home/labuser/Desktop/Project/ai-openhack-2025/2187752_E1/Application
+Path=/home/labuser/Desktop/Project/ai-openhack-2025/2187752_E1
+Terminal=true
+Categories=Utility;Development;
+X-GNOME-Autostart-enabled=false

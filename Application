@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+"""
+Unified launcher for Restaurant AI Operations Suite.
+
+Default behavior (no args):
+  - Starts the Streamlit dashboard: streamlit run src/app.py
+
+Optional commands:
+  - --export         Run exporter to generate Ops Pack.xlsx
+  - --run-all       Run all AI pipelines and export Ops Pack
+  - --partition     Run location partitioning (dry-run)
+  - --partition --apply  Apply location partitioning in-place
+  - --docker        Build and run the Docker image locally
+  - --compose       Launch via docker compose (config/docker-compose.yml)
+
+Usage:
+  ./Application            # or: python3 Application
+  ./Application --export
+  ./Application --run-all
+  ./Application --partition
+  ./Application --partition --apply
+  ./Application --docker
+  ./Application --compose
+
+Notes:
+  - This does NOT create new data on app run; it only launches the read-only dashboard.
+  - Data is read from ./data/ and assets from ./assets/.
+"""
+from __future__ import annotations
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import webbrowser
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+SRC = os.path.join(ROOT, 'src')
+CONFIG = os.path.join(ROOT, 'config')
+
+
+def run(cmd: list[str], cwd: str | None = None) -> int:
+    print("$", " ".join(cmd))
+    return subprocess.call(cmd, cwd=cwd or ROOT)
+
+
+def ensure_streamlit() -> None:
+    if shutil.which('streamlit') is None:
+        print("Streamlit not found. Install with: pip install -r config/requirements.txt", file=sys.stderr)
+        sys.exit(1)
+
+
+def cmd_app(_: argparse.Namespace) -> int:
+    ensure_streamlit()
+    # Open browser shortly after starting the server
+    def _open():
+        time.sleep(2.0)
+        webbrowser.open('http://localhost:8501', new=2)
+    threading.Thread(target=_open, daemon=True).start()
+    return run(['streamlit', 'run', os.path.join(SRC, 'app.py')])
+
+
+def cmd_export(_: argparse.Namespace) -> int:
+    return run([sys.executable, os.path.join(SRC, 'ops_pack_exporter.py')])
+
+
+def cmd_run_all(_: argparse.Namespace) -> int:
+    return run([sys.executable, os.path.join(SRC, 'run_all.py')])
+
+
+def cmd_partition(args: argparse.Namespace) -> int:
+    script = os.path.join(ROOT, 'scripts', 'partition_by_location.py')
+    if not os.path.isfile(script):
+        print("partition_by_location.py not found under scripts/", file=sys.stderr)
+        return 1
+    cmd = [sys.executable, script]
+    if args.apply:
+        cmd.append('--apply')
+    return run(cmd)
+
+
+def cmd_docker(_: argparse.Namespace) -> int:
+    # Build image and run mapping ports and bind-mount data/assets
+    image = 'restaurant-ai-ops'
+    dockerfile = os.path.join(CONFIG, 'Dockerfile')
+    build_cmd = ['docker', 'build']
+    if os.path.isfile(dockerfile):
+        build_cmd += ['-f', dockerfile]
+    build_cmd += ['-t', image, '.']
+    rc = run(build_cmd)
+    if rc != 0:
+        return rc
+    def _open():
+        time.sleep(3.0)
+        webbrowser.open('http://localhost:8501', new=2)
+    threading.Thread(target=_open, daemon=True).start()
+    return run(['docker', 'run', '--rm', '-p', '8501:8501',
+                '-v', f"{os.path.join(ROOT, 'data')}:/app/data",
+                '-v', f"{os.path.join(ROOT, 'assets')}:/app/assets",
+                image])
+
+
+def cmd_compose(_: argparse.Namespace) -> int:
+    yml = os.path.join(CONFIG, 'docker-compose.yml')
+    if not os.path.isfile(yml):
+        print("config/docker-compose.yml not found", file=sys.stderr)
+        return 1
+    def _open():
+        time.sleep(4.0)
+        webbrowser.open('http://localhost:8501', new=2)
+    threading.Thread(target=_open, daemon=True).start()
+    return run(['docker', 'compose', '-f', yml, 'up', '--build'])
+
+
+def parse_args() -> argparse.Namespace:
+    ap = argparse.ArgumentParser(description='Application launcher')
+    g = ap.add_mutually_exclusive_group()
+    g.add_argument('--export', action='store_true', help='Run exporter to build Ops Pack.xlsx')
+    g.add_argument('--run-all', dest='run_all', action='store_true', help='Run all pipelines and export')
+    g.add_argument('--partition', action='store_true', help='Run location partitioner (dry-run or --apply)')
+    g.add_argument('--docker', action='store_true', help='Build & run Docker image')
+    g.add_argument('--compose', action='store_true', help='Run docker compose stack')
+    ap.add_argument('--apply', action='store_true', help='Apply for partitioning (with --partition)')
+    return ap.parse_args()
+
+
+def main() -> int:
+    args = parse_args()
+    if args.export:
+        return cmd_export(args)
+    if args.run_all:
+        return cmd_run_all(args)
+    if args.partition:
+        return cmd_partition(args)
+    if args.docker:
+        return cmd_docker(args)
+    if args.compose:
+        return cmd_compose(args)
+    # Default: start the app
+    return cmd_app(args)
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
